@@ -7,6 +7,7 @@ import android.util.Log;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Timer;
 import java.util.TimerTask;
 
@@ -100,13 +101,8 @@ public class CurrentImageHandler {
         }
         @Override
         public void run() {
-            try {
-                boolean updated = loadNextImage(context);
-                if (updated) {
-                    notifyNextImageListeners(currentImage);
-                }
-            } catch (IOException e) {
-                Log.e(CurrentImageHandler.class.getSimpleName(), "Error loading image", e);
+            if (loadNextImage(context)) {
+                notifyNextImageListeners(currentImage);
             }
 
             if (runnable) {
@@ -115,50 +111,59 @@ public class CurrentImageHandler {
         }
     }
 
-    private boolean loadNextImage(Context context) throws IOException {
-        Uri uri = getNextUri(context);
-        boolean result = false;
-        if (uri != null) {
-            if (currentImage == null || currentImage.getImage() == null || !uri.equals(currentImage.getUri())) {
-                currentImage = ImageLoader.loadImage(uri, context, width, height, false);
-                result = true;
-            }
+    private boolean loadNextImage(Context context) {
+        List<Uri> uris = manager.getImageUris(manager.getCurrentOrdering(context.getResources()));
+        if (uris.isEmpty()) {
+            boolean updated = currentImage != null;
+            currentImage = null;
+            return updated;
         }
-        return result;
+
+        int index = getNextIndex(context, uris.size());
+        for (int attempts = 0; attempts < uris.size(); attempts++) {
+            Uri uri = uris.get(index);
+            if (currentImage != null && uri.equals(currentImage.getUri())) {
+                if (attempts == 0) {
+                    currentIndex = index;
+                    manager.setCurrentIndex(index);
+                    return false;
+                }
+                index = (index + 1) % uris.size();
+                continue;
+            }
+            try {
+                ImageInfo candidate = ImageLoader.loadImage(uri, context, width, height, false);
+                if (candidate.getImage() != null) {
+                    currentImage = candidate;
+                    currentIndex = index;
+                    manager.setCurrentIndex(index);
+                    return true;
+                }
+            } catch (IOException | SecurityException | IllegalArgumentException e) {
+                Log.w(CurrentImageHandler.class.getSimpleName(), "Skipping an unreadable image");
+            }
+            index = (index + 1) % uris.size();
+        }
+        return false;
     }
 
-    private Uri getNextUri(Context context) {
-        Uri result = null;
-        Resources resources = context.getResources();
-        SharedPreferencesManager.Ordering ordering = manager.getCurrentOrdering(resources);
-        int countUris = manager.getImageUrisCount();
+    private int getNextIndex(Context context, int countUris) {
+        int currentImageIndex = Math.max(0, manager.getCurrentIndex()) % countUris;
+        long nextUpdate = calculateNextUpdateInSeconds(context);
+        if (nextUpdate <= 0) {
+            int delay = getDelaySeconds(context);
+            while (nextUpdate <= 0) {
+                currentImageIndex++;
 
-        if (countUris > 0) {
-            int currentImageIndex = manager.getCurrentIndex();
-            if (currentImageIndex >= countUris) {
-                // If an image was deleted and therefore we are over the end of the list
-                currentImageIndex -= countUris;
-            }
-            long nextUpdate = calculateNextUpdateInSeconds(context);
-            if (nextUpdate <= 0) {
-                int delay = getDelaySeconds(context);
-                while (nextUpdate <= 0) {
-                    currentImageIndex++;
-
-                    if (currentImageIndex >= countUris) {
-                        currentImageIndex = 0;
-                    }
-
-                    nextUpdate += delay;
+                if (currentImageIndex >= countUris) {
+                    currentImageIndex = 0;
                 }
-                manager.setCurrentIndex(currentImageIndex);
-                manager.setLastUpdate(System.currentTimeMillis());
-            }
-            result = manager.getImageUri(currentImageIndex, ordering);
-            currentIndex = currentImageIndex;
-        }
 
-        return result;
+                nextUpdate += delay;
+            }
+            manager.setLastUpdate(System.currentTimeMillis());
+        }
+        return currentImageIndex;
     }
 
     private long calculateNextUpdateInSeconds(Context context) {

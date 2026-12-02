@@ -107,6 +107,9 @@ public class ImageLoader {
                 do {
                     try {
                         in = context.getContentResolver().openInputStream(uri);
+                        if (in == null) {
+                            break;
+                        }
                     } catch (SecurityException e) {
                         // Permission denied. Show image as error
                         try {
@@ -127,6 +130,9 @@ public class ImageLoader {
                 int degrees = getRotationDegrees(context, uri);
                 if (info.getSize() > 0) {
                     bitmap = readBitmap(readStream(in, info.getSize()), desiredWidth, desiredHeight, considerMemory);
+                    if (bitmap == null) {
+                        return info;
+                    }
                     Matrix matrix = new Matrix();
                     matrix.setRotate(degrees);
 
@@ -157,7 +163,9 @@ public class ImageLoader {
         InputStream inputStream = null;
         try {
             inputStream = context.getContentResolver().openInputStream(uri);
-            result = new ExifInterface(inputStream).getRotationDegrees();
+            if (inputStream != null) {
+                result = new ExifInterface(inputStream).getRotationDegrees();
+            }
         } finally {
             if (inputStream != null) {
                 inputStream.close();
@@ -185,7 +193,7 @@ public class ImageLoader {
         options.inSampleSize = calculateSampleSize(imageWidth, imageHeight, maxWidth, maxHeight);
         options.inJustDecodeBounds = false;
         Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, size, options);
-        if (considerMemory && Runtime.getRuntime().maxMemory() <= (bitmap.getByteCount() * 2)) {
+        if (bitmap != null && considerMemory && Runtime.getRuntime().maxMemory() <= (bitmap.getByteCount() * 2)) {
             bitmap = null;
         }
         return bitmap;
